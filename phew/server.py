@@ -231,6 +231,8 @@ async def _parse_json_body(reader, headers):
   return json.loads(body.decode())
 
 
+_write_chunk_size = 1024
+
 status_message_map = {
   200: "OK", 201: "Created", 202: "Accepted",
   203: "Non-Authoritative Information", 204: "No Content",
@@ -372,8 +374,20 @@ class Phew:
           await writer.drain()
     elif type(response.body).__name__ == "generator":
       # generator
+      pending = []
+      pending_size = 0
       for chunk in response.body:
-        writer.write(chunk)
+        if isinstance(chunk, str):
+          chunk = chunk.encode()
+        pending.append(chunk)
+        pending_size += len(chunk)
+        if pending_size >= _write_chunk_size:
+          writer.write(b"".join(pending))
+          await writer.drain()
+          pending = []
+          pending_size = 0
+      if pending:
+        writer.write(b"".join(pending))
         await writer.drain()
     else:
       # string/bytes

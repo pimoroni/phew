@@ -123,6 +123,26 @@ class SessionCookieTest(unittest.TestCase):
       self.assertIsNone(self.app.get_session(self.request_with_cookie(cookie)))
 
 
+class GeneratorResponseTest(unittest.TestCase):
+  def setUp(self):
+    server.default_phew_app = None
+    logging_patch = patch.object(server, "logging")
+    logging_patch.start()
+    self.addCleanup(logging_patch.stop)
+
+  def test_mixed_str_and_bytes_chunks_are_written_in_order(self):
+    def body():
+      yield b"<p>"
+      for i in range(300):
+        yield f"{i},"
+      yield b"</p>"
+    server.add_route("/thing", lambda request: body())
+    writer = Writer()
+    asyncio.run(server.default_phew()._handle_request(Reader(GET), writer))
+    expected = b"<p>" + "".join(f"{i}," for i in range(300)).encode() + b"</p>"
+    self.assertTrue(writer.written.endswith(b"\r\n\r\n" + expected))
+
+
 class ResponseHeadersTest(unittest.TestCase):
   def test_responses_do_not_share_headers(self):
     first = server.Response("first")
