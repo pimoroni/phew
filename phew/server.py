@@ -309,14 +309,15 @@ class Phew:
       if request.headers["content-type"].startswith("application/json"):
         request.data = await _parse_json_body(reader, request.headers)
       if request.headers["content-type"].startswith("application/x-www-form-urlencoded"):
-        form_data = b""
-        content_length = int(request.headers["content-length"])
-        while content_length > 0:
-            data = await reader.read(content_length)
-            if len(data) == 0:
-              break
-            content_length -= len(data)
-            form_data += data
+        remaining = int(request.headers["content-length"])
+        chunks = []
+        while remaining > 0:
+          data = await reader.read(remaining)
+          if not data:
+            break
+          chunks.append(data)
+          remaining -= len(data)
+        form_data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
         request.form = _parse_query_string(form_data.decode())
 
     route = self._match_route(request)
@@ -370,12 +371,14 @@ class Phew:
 
     if isinstance(response, FileResponse):
       # file
+      buffer = bytearray(_write_chunk_size)
+      buffer_view = memoryview(buffer)
       with open(response.file, "rb") as f:
         while True:
-          chunk = f.read(1024)
-          if not chunk:
+          count = f.readinto(buffer)
+          if not count:
             break
-          writer.write(chunk)
+          writer.write(buffer_view[:count])
           await writer.drain()
     elif type(response.body).__name__ == "generator":
       # generator

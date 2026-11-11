@@ -213,6 +213,23 @@ class RequestBodyTest(unittest.TestCase):
     self.assertEqual(self.form, {"name": "Phil"})
 
 
+class FileResponseBodyTest(unittest.TestCase):
+  def setUp(self):
+    server.default_phew_app = None
+    logging_patch = patch.object(server, "logging")
+    logging_patch.start()
+    self.addCleanup(logging_patch.stop)
+
+  def test_file_is_written_in_full(self):
+    server.add_route("/thing", lambda request: server.FileResponse("tests/testlog_1.txt"))
+    writer = Writer()
+    asyncio.run(server.default_phew()._handle_request(Reader(GET), writer))
+    with open("tests/testlog_1.txt", "rb") as f:
+      expected = f.read()
+    self.assertGreater(len(expected), server._write_chunk_size)
+    self.assertTrue(writer.written.endswith(b"\r\n\r\n" + expected))
+
+
 class ResponseHeadersTest(unittest.TestCase):
   def test_responses_do_not_share_headers(self):
     first = server.Response("first")
