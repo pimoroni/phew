@@ -199,6 +199,9 @@ async def _parse_form_data(reader, headers):
   # discard first boundary line
   await reader.readline()
 
+  delimiter = b"--" + boundary.encode()
+  terminator = delimiter + b"--"
+
   form = {}
   while True:
     # get the field name
@@ -207,19 +210,21 @@ async def _parse_form_data(reader, headers):
       break
     name = field_headers["content-disposition"].split('name="')[1][:-1]
     # get the field value
-    value = ""
+    lines = []
     while True:
       line = await reader.readline()
-      line = line.decode().strip()
-      # if we hit a boundary then save the value and move to next field
-      if line == "--" + boundary:
-        form[name] = value
-        break
-      # if we hit end of form data boundary then save value and return
-      if line == "--" + boundary + "--":
-        form[name] = value
+      if not line:
         return form
-      value += line
+      boundary_line = line.rstrip(b"\r\n")
+      if boundary_line == delimiter or boundary_line == terminator:
+        value = b"".join(lines)
+        if value.endswith(b"\r\n"):
+          value = value[:-2]
+        form[name] = value.decode()
+        if boundary_line == terminator:
+          return form
+        break
+      lines.append(line)
   return None
 
 

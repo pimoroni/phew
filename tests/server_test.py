@@ -18,13 +18,25 @@ from phew import server
 
 class Reader:
   def __init__(self, request):
-    self.lines = request.split(b"\r\n")
+    self.data = request
 
   async def readline(self):
-    return (self.lines.pop(0) + b"\r\n") if self.lines else b"\r\n"
+    end = self.data.find(b"\n") + 1 or len(self.data)
+    line, self.data = self.data[:end], self.data[end:]
+    return line
 
   async def read(self, count):
-    return b""
+    chunk, self.data = self.data[:count], self.data[count:]
+    return chunk
+
+  async def readexactly(self, count):
+    return await self.read(count)
+
+  async def readinto(self, buffer):
+    count = min(len(buffer), len(self.data))
+    buffer[:count] = self.data[:count]
+    self.data = self.data[count:]
+    return count
 
 
 class Writer:
@@ -33,7 +45,7 @@ class Writer:
     self.closed = False
 
   def write(self, data):
-    self.written += data if isinstance(data, bytes) else data.encode()
+    self.written += data.encode() if isinstance(data, str) else bytes(data)
 
   async def drain(self):
     pass
@@ -141,6 +153,64 @@ class GeneratorResponseTest(unittest.TestCase):
     asyncio.run(server.default_phew()._handle_request(Reader(GET), writer))
     expected = b"<p>" + "".join(f"{i}," for i in range(300)).encode() + b"</p>"
     self.assertTrue(writer.written.endswith(b"\r\n\r\n" + expected))
+
+
+def post(path, content_type, body, content_length=None):
+  content_length = len(body) if content_length is None else content_length
+  return (
+    f"POST {path} HTTP/1.1\r\nHost: pico.wireless\r\n"
+    f"Content-Type: {content_type}\r\nContent-Length: {content_length}\r\n\r\n"
+  ).encode() + body
+
+
+class RequestBodyTest(unittest.TestCase):
+  boundary = "----phewtestboundary"
+
+  def setUp(self):
+    server.default_phew_app = None
+    logging_patch = patch.object(server, "logging")
+    logging_patch.start()
+    self.addCleanup(logging_patch.stop)
+    self.form = None
+
+    def handler(request):
+      self.form = request.form
+      return "ok"
+    server.add_route("/thing", handler, methods=["POST"])
+
+  def handle(self, request):
+    writer = Writer()
+    asyncio.run(asyncio.wait_for(server.default_phew()._handle_request(Reader(request), writer), 1))
+    return writer
+
+  def multipart(self, fields, terminate=True):
+    body = b"".join(
+      f'--{self.boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'.encode() + value.encode() + b"\r\n"
+      for name, value in fields
+    )
+    if terminate:
+      body += f"--{self.boundary}--\r\n".encode()
+    return post("/thing", f"multipart/form-data; boundary={self.boundary}", body)
+
+  def test_urlencoded_form(self):
+    self.handle(post("/thing", "application/x-www-form-urlencoded", b"a=1&b=two+words&c=%E2%9C%93"))
+    self.assertEqual(self.form, {"a": "1", "b": "two words", "c": "\u2713"})
+
+  def test_urlencoded_form_shorter_than_content_length(self):
+    self.handle(post("/thing", "application/x-www-form-urlencoded", b"a=1&b=2", content_length=100))
+    self.assertEqual(self.form, {"a": "1", "b": "2"})
+
+  def test_multipart_preserves_line_breaks_and_whitespace(self):
+    self.handle(self.multipart((("name", "Phil"), ("message", "  line one\r\nline two\n\nend  "))))
+    self.assertEqual(self.form, {"name": "Phil", "message": "  line one\r\nline two\n\nend  "})
+
+  def test_multipart_empty_value(self):
+    self.handle(self.multipart((("empty", ""), ("other", "x"))))
+    self.assertEqual(self.form, {"empty": "", "other": "x"})
+
+  def test_truncated_multipart_does_not_hang(self):
+    self.handle(self.multipart((("name", "Phil"), ("cut", "short")), terminate=False))
+    self.assertEqual(self.form, {"name": "Phil"})
 
 
 class ResponseHeadersTest(unittest.TestCase):
