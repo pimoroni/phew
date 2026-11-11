@@ -230,6 +230,17 @@ class FileResponseBodyTest(unittest.TestCase):
     self.assertTrue(writer.written.endswith(b"\r\n\r\n" + expected))
 
 
+class SessionPurgeTest(unittest.TestCase):
+  def test_expired_sessions_are_purged_on_create(self):
+    app = server.Phew()
+    expired = app.create_session(max_age=-1)
+    live = app.create_session()
+    self.assertNotIn(expired, app.sessions)
+    self.assertIn(live, app.sessions)
+    newest = app.create_session()
+    self.assertEqual(app.sessions, [live, newest])
+
+
 class ResponseHeadersTest(unittest.TestCase):
   def test_responses_do_not_share_headers(self):
     first = server.Response("first")

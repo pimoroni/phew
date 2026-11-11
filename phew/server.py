@@ -494,6 +494,7 @@ class Phew:
     self.loop.close()
 
   def create_session(self, max_age=86400):
+    self.sessions = [s for s in self.sessions if not s.expired()]
     session = Session(max_age=max_age)
     self.sessions.append(session)
     return session
