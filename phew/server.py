@@ -477,19 +477,14 @@ class Phew:
     return session
 
   def get_session(self, request):
-    session = None
-    name = None
-    value = None
-    if "cookie" in request.headers:
-      cookie = request.headers["cookie"]
-      if cookie:
-        name, value = cookie.split("=")
+    for cookie in request.headers.get("cookie", "").split(";"):
+      name, _, value = cookie.strip().partition("=")
       if name == "sessionid":
-        # find session
         for s in self.sessions:
           if s.session_id == value:
-            session = s
-    return session
+            return s
+    return None
+
   def remove_session(self, request):
     session = self.get_session(request)
     if session is not None:

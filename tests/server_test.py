@@ -100,6 +100,29 @@ class HandleRequestTest(unittest.TestCase):
     self.assertTrue(writer.closed)
 
 
+class SessionCookieTest(unittest.TestCase):
+  def setUp(self):
+    self.app = server.Phew()
+    self.session = self.app.create_session()
+
+  def request_with_cookie(self, cookie):
+    request = server.Request("GET", "/", "HTTP/1.1")
+    request.headers = {"cookie": cookie} if cookie is not None else {}
+    return request
+
+  def test_single_session_cookie(self):
+    request = self.request_with_cookie(f"sessionid={self.session.session_id}")
+    self.assertIs(self.app.get_session(request), self.session)
+
+  def test_session_cookie_among_others(self):
+    request = self.request_with_cookie(f"theme=dark; sessionid={self.session.session_id}; lang=en")
+    self.assertIs(self.app.get_session(request), self.session)
+
+  def test_no_or_malformed_cookie(self):
+    for cookie in (None, "", "theme", "sessionid=nope", "a=b=c"):
+      self.assertIsNone(self.app.get_session(self.request_with_cookie(cookie)))
+
+
 class ResponseHeadersTest(unittest.TestCase):
   def test_responses_do_not_share_headers(self):
     first = server.Response("first")
